@@ -1,0 +1,75 @@
+name: Build MomentCaptureMachine
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "moment_capture_machine.py"
+      - "logo_data.py"
+      - "make_icon.py"
+      - "MomentCaptureMachine.spec"
+      - "requirements.txt"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@v4
+
+      - name: Mark the build as started
+        shell: pwsh
+        run: |
+          $stamp = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss UTC")
+          "Moment Capture Machine - build #$env:GITHUB_RUN_NUMBER started $stamp (run id $env:GITHUB_RUN_ID). Status: RUNNING." | Out-File -Encoding utf8 BUILD-STATUS.md
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add BUILD-STATUS.md
+          git commit -m "Build #$env:GITHUB_RUN_NUMBER started [skip ci]"
+          git push origin HEAD:main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python packages
+        run: pip install -r requirements.txt pyinstaller pillow
+
+      - name: Download ffmpeg (gyan.dev essentials build)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_pkg
+          $exe = Get-ChildItem ffmpeg_pkg -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item $exe.FullName -Destination ffmpeg.exe
+          $lic = Get-ChildItem ffmpeg_pkg -Recurse -Filter "LICENSE*" | Select-Object -First 1
+          if ($lic) { Copy-Item $lic.FullName -Destination FFMPEG-LICENSE.txt }
+          .\ffmpeg.exe -version
+
+      - name: Make the app icon from the logo
+        run: python make_icon.py
+
+      - name: Build the exe with PyInstaller
+        run: pyinstaller MomentCaptureMachine.spec --noconfirm
+
+      - name: Upload the exe as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MomentCaptureMachine-exe
+          path: |
+            dist/MomentCaptureMachine.exe
+            FFMPEG-LICENSE.txt
+
+      - name: Publish a release holding the exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v1.0.$env:GITHUB_RUN_NUMBER"
+          gh release create $tag "dist/MomentCaptureMachine.exe" "FFMPEG-LICENSE.txt" --title "Moment Capture Machine $tag" --notes "Windows build from GitHub Actions. Download MomentCaptureMachine.exe and double-click it - no install needed. FFMPEG-LICENSE.txt is the license for the bundled ffmpeg."
