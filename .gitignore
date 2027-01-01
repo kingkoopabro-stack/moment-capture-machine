@@ -1,0 +1,8 @@
+__pycache__/
+build/
+dist/
+app.ico
+ffmpeg.exe
+ffmpeg.zip
+ffmpeg_pkg/
+*.log
